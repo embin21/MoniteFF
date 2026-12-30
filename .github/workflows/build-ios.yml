@@ -2,8 +2,7 @@ name: Build iOS arm64 package (Ubuntu)
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "**.mm"
       - "**.m"
@@ -18,8 +17,7 @@ on:
       - "load/**"
       - ".github/workflows/build-ios.yml"
   pull_request:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -44,7 +42,7 @@ jobs:
             build-essential clang llvm ldid make perl git curl python3 \
             dpkg-dev fakeroot libtool ca-certificates
 
-      - name: Install Theos
+      - name: Install Theos and iOS SDKs
         shell: bash
         run: |
           set -euo pipefail
@@ -60,13 +58,22 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          import re
 
-          makefile = Path("Makefile").read_text()
-          match = re.search(r"^FFPanel5656_FILES\\s*=\\s*(.*(?:\\\\\\n.*)*)", makefile, re.M)
-          if not match:
+          lines = Path("Makefile").read_text().splitlines()
+          start = next((i for i, line in enumerate(lines)
+                        if line.startswith("FFPanel5656_FILES")), None)
+          if start is None:
               raise SystemExit("FFPanel5656_FILES was not found in Makefile")
-          sources = re.sub(r"\\\\\\s*\\n", " ", match.group(1)).split()
+
+          parts = []
+          for line in lines[start:]:
+              stripped = line.rstrip()
+              parts.append(stripped[:-1] if stripped.endswith("\\") else stripped)
+              if not stripped.endswith("\\"):
+                  break
+
+          declaration = " ".join(parts).split("=", 1)[1]
+          sources = declaration.split()
           missing = [source for source in sources if not Path(source).is_file()]
           if missing:
               print("Missing build sources:")
