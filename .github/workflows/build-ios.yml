@@ -1,0 +1,96 @@
+name: Build iOS arm64 package
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "**.mm"
+      - "**.m"
+      - "**.cpp"
+      - "**.h"
+      - "**.hpp"
+      - "Makefile"
+      - "control"
+      - "Resources/**"
+      - "LIB/**"
+      - "RequireESP/**"
+      - "load/**"
+      - ".github/workflows/build-ios.yml"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Theos build (iOS arm64)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install packaging tools
+        run: brew install dpkg
+
+      - name: Install Theos and iOS SDK
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-dir: ${{ github.workspace }}/theos
+
+      - name: Verify Makefile source files
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          makefile = Path("Makefile").read_text()
+          match = re.search(r"^FFPanel5656_FILES\s*=\s*(.*(?:\\\n.*)*)", makefile, re.M)
+          if not match:
+              raise SystemExit("FFPanel5656_FILES was not found in Makefile")
+          sources = re.sub(r"\\\s*\n", " ", match.group(1)).split()
+          missing = [source for source in sources if not Path(source).is_file()]
+          if missing:
+              print("Missing build sources:")
+              print("\n".join(missing))
+              raise SystemExit(1)
+          print(f"Verified {len(sources)} source files from Makefile.")
+          PY
+
+      - name: Build and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          export THEOS="$GITHUB_WORKSPACE/theos"
+          export PATH="$THEOS/bin:$PATH"
+          make clean
+          make package DEBUG=0 FINALPACKAGE=1
+
+      - name: Verify package output
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(packages/*.deb)
+          if (( ${#packages[@]} == 0 )); then
+            echo "Theos did not produce a .deb package."
+            exit 1
+          fi
+          ls -lh "${packages[@]}"
+
+      - name: Upload Debian package
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoniteFF-iOS-arm64-deb
+          path: packages/*.deb
+          if-no-files-found: error
+          retention-days: 14
